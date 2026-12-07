@@ -51,3 +51,22 @@ if [[ "${WRT_TARGET^^}" == *"QUALCOMMAX"* ]]; then
 		echo "qualcommax set up nowifi successfully!"
 	fi
 fi
+
+# vnstat-wifi 覆盖层：带入自定义文件（无线接口自动纳入 vnStat）
+cp -a "$GITHUB_WORKSPACE/files/." ./
+# 从 Windows 提交时 git 不记录可执行位，这里强制补回，否则 hotplug / uci-defaults 不会执行
+chmod 755 ./etc/hotplug.d/net/50-vnstat-wifi \
+	./etc/uci-defaults/98-vnstat-tune 2>/dev/null || true
+
+# vnstat-wifi NSS 统计补丁：加速字节回填到无线 netdev 计数器
+NSS_STATS_PATCH="$GITHUB_WORKSPACE/patches/nss-wifi-vap-stats.patch"
+if [ -f "$NSS_STATS_PATCH" ] && [ -d ./package/qca-nss/nss-wifi-drv ]; then
+	# 上游该文件为 CRLF，先归一化成 LF，避免补丁 hunk 因换行不一致失配
+	sed -i 's/\r$//' ./package/qca-nss/nss-wifi-drv/src/nss_flow.c
+	if patch -p1 -l --no-backup-if-mismatch -d ./package/qca-nss/nss-wifi-drv \
+		-i "$NSS_STATS_PATCH"; then
+		echo "nss-wifi stats patch applied!"
+	else
+		echo "!! nss-wifi stats patch FAILED (upstream changed); vnStat stays slow-path only"
+	fi
+fi

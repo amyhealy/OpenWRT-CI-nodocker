@@ -1,0 +1,25 @@
+#!/bin/sh
+# vnStat 数据库落地位置调整
+#
+# OpenWrt 的 /var 是 tmpfs（指向 /tmp），默认 DatabaseDir "/var/lib/vnstat"
+# 意味着重启后历史流量全部清零。改成 /etc/vnstat 才会留存在 overlay 里。
+# 若你有 U 盘/数据分区，改成 /mnt/xxx/vnstat 更护 flash。
+
+CONF=/etc/vnstat.conf
+
+[ -f "$CONF" ] || exit 0
+
+mkdir -p /etc/vnstat
+
+if grep -q '^DatabaseDir' "$CONF"; then
+	sed -i 's|^DatabaseDir .*|DatabaseDir "/etc/vnstat"|' "$CONF"
+else
+	sed -i 's|^;DatabaseDir .*|DatabaseDir "/etc/vnstat"|' "$CONF"
+fi
+
+grep -q '^DatabaseDir' "$CONF" || echo 'DatabaseDir "/etc/vnstat"' >> "$CONF"
+
+# 5 分钟粒度保留天数（默认 4 天），需要长曲线可调大
+# sed -i 's|^;5MinuteGraphAge .*|5MinuteGraphAge 7|' "$CONF"
+
+exit 0

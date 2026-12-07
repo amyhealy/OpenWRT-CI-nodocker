@@ -1,0 +1,47 @@
+#!/bin/sh
+# 把无线 AP 接口自动纳入 vnStat 监控列表
+#
+# 为什么要这个脚本：
+#   1) wifi-scripts 生成的 VAP 名叫 phyX-apY（不是 wlanX），且编号取决于
+#      设备/SSID 数量，硬编码必然写错；
+#   2) vnStat 的 init 脚本启动时才读 /etc/config/vnstat，无线接口此时可能
+#      还没建好，--add 会静默失败，之后也不会补；
+#   3) 因此这里监听 netdev 事件，接口一出现就写进 uci 并让 vnstatd 重载。
+
+[ -n "$INTERFACE" ] || exit 0
+
+case "$ACTION" in
+	add|register) ;;
+	*) exit 0 ;;
+esac
+
+case "$INTERFACE" in
+	phy*-ap*) ;;
+	*) exit 0 ;;
+esac
+
+[ -d "/sys/class/net/$INTERFACE" ] || exit 0
+# 没装 vnstat 就不要写配置
+[ -x /etc/init.d/vnstat ] || exit 0
+
+# 配置里没有 vnstat 段时补一个（正常情况下包自带 `config vnstat`）
+uci -q get vnstat.@vnstat[0] >/dev/null 2>&1 || uci add vnstat vnstat >/dev/null 2>&1
+
+current="$(uci -q get vnstat.@vnstat[0].interface)"
+if printf '%s\n' "$current" | grep -qx "$INTERFACE"; then
+	exit 0
+fi
+
+uci add_list "vnstat.@vnstat[0].interface=$INTERFACE" || exit 0
+uci commit vnstat
+logger -t vnstat-wifi "add $INTERFACE to vnStat"
+
+# 开机阶段 vnstatd 还没起（init 在 S=60），此时只写 uci，等它自己读；
+# 运行中新增/重建 VAP 则必须重启守护进程才会开始采样该接口。
+if pidof vnstatd >/dev/null 2>&1; then
+	/etc/init.d/vnstat restart >/dev/null 2>&1
+else
+	/etc/init.d/vnstat reload >/dev/null 2>&1
+fi
+
+exit 0

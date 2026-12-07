@@ -1,0 +1,68 @@
+--- a/src/nss_flow.c
++++ b/src/nss_flow.c
+@@ -1535,6 +1535,56 @@
+ 	       e->t6.return_ident == r->return_ident;
+ }
+ 
++/* Accelerated traffic never reaches the host, so the per-device counters an
++ * interface monitor reads would keep only the slow-path share. Mirror each
++ * direction's firmware delta onto the wireless device it arrives on (rx) and
++ * the one it leaves through (tx), which is what vnStat and other netdev
++ * readers report.
++ */
++static void nss_flow_netstats_add(struct net_device *dev, bool rx,
++				  u32 pkts, u32 bytes)
++{
++	struct pcpu_sw_netstats *tstats = get_cpu_ptr(dev->tstats);
++
++	u64_stats_update_begin(&tstats->syncp);
++	if (rx) {
++		u64_stats_add(&tstats->rx_bytes, bytes);
++		u64_stats_add(&tstats->rx_packets, pkts);
++	} else {
++		u64_stats_add(&tstats->tx_bytes, bytes);
++		u64_stats_add(&tstats->tx_packets, pkts);
++	}
++	u64_stats_update_end(&tstats->syncp);
++	put_cpu_ptr(tstats);
++}
++
++static void nss_flow_sync_netstats(const struct nss_flow_entry *e,
++				   u32 orig_pkts, u32 orig_bytes,
++				   u32 reply_pkts, u32 reply_bytes)
++{
++	const u32 pkts[2] = { orig_pkts, reply_pkts };
++	const u32 bytes[2] = { orig_bytes, reply_bytes };
++	struct net_device *dev[2];
++	int i;
++
++	if (!(orig_pkts | orig_bytes | reply_pkts | reply_bytes))
++		return;
++
++	guard(rcu)();
++
++	for (i = 0; i < 2; i++)
++		dev[i] = dev_get_by_index_rcu(&init_net, e->dir[i].ifindex);
++
++	for (i = 0; i < 2; i++) {
++		if (!bytes[i])
++			continue;
++		if (dev[i] && dev[i]->tstats && nss_dev_is_wifi(dev[i]))
++			nss_flow_netstats_add(dev[i], true, pkts[i], bytes[i]);
++		if (dev[!i] && dev[!i]->tstats && nss_dev_is_wifi(dev[!i]))
++			nss_flow_netstats_add(dev[!i], false, pkts[i], bytes[i]);
++	}
++}
++
+ /* Firmware reports RX deltas from each direction's ingress. The tuple
+  * index lock protects the entry through both sweep and terminal syncs.
+  */
+@@ -1544,6 +1594,8 @@
+ {
+ 	lockdep_assert_held(&nss_flow_sync_lock);
+ 
++	nss_flow_sync_netstats(e, orig_pkts, orig_bytes, reply_pkts, reply_bytes);
++
+ 	if (!e->ct)
+ 		return;
+ 	if (orig_pkts)
