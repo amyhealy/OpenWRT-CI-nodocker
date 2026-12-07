@@ -52,6 +52,25 @@ UPDATE_PACKAGE() {
 
 UPDATE_PACKAGE "argon" "jerrykuku/luci-theme-argon" "v2.4.8"
 UPDATE_PACKAGE "argon-config" "jerrykuku/luci-app-argon-config" "v2.5.0-beta.1"
+# 让 argon 主题真正替换 feeds 里的版本
+# ---------------------------------------------------------------------------
+# UPDATE_PACKAGE 只是把仓库 clone 到构建根目录（./luci-theme-argon），而 OpenWrt
+# 只扫描 ./package 与 ./package/feeds，所以这些克隆从来没被编译过——固件里的
+# luci-theme-argon 一直是 feeds/luci/themes/luci-theme-argon（当前 3.1.4），
+# 也就是说上面的 tag 锁定此前只改了克隆、没改固件。
+# 这里先删掉 feeds 的同名包（连同 package/feeds 下的符号链接，避免同名冲突），
+# 再把克隆移进 ./package，锁定版本才真正生效。
+for ARGON_PKG in luci-theme-argon luci-app-argon-config; do
+	[ -d "./$ARGON_PKG" ] || continue
+	rm -rf "./feeds/luci/themes/$ARGON_PKG" \
+		"./feeds/luci/applications/$ARGON_PKG" \
+		"./package/feeds/luci/$ARGON_PKG" \
+		"./package/$ARGON_PKG"
+	mkdir -p ./package
+	mv -f "./$ARGON_PKG" "./package/$ARGON_PKG"
+	echo "argon: $ARGON_PKG taken from clone -> package/$ARGON_PKG"
+done
+
 # UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
 # UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
 UPDATE_PACKAGE "kucat" "sirpdboy/luci-theme-kucat" "master"
