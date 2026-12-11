@@ -1,0 +1,20 @@
+--- a/net/netfilter/nf_tables_api.c
++++ b/net/netfilter/nf_tables_api.c
+@@ -9264,6 +9264,17 @@
+ 		}
+ 	}
+ 
++	/* OpenWrt: nft userspace never sets NFT_FLOWTABLE_COUNTER, but the
++	 * flowtable fast path (nf_flow_table_ip.c) and the hardware offload
++	 * stats path (nf_flow_table_offload.c) only feed nf_conntrack byte
++	 * counters when that bit is set in the flowtable flags. Without it
++	 * per-host accounting (nft flowtable + nf_conntrack_acct -> nlbwmon,
++	 * LuCI per-IP rates) reads zero for every offloaded flow.
++	 * Forcing the counters keeps hardware acceleration on and restores
++	 * the conntrack accounting that userspace expects.
++	 */
++	flowtable->data.flags |= NFT_FLOWTABLE_COUNTER;
++
+ 	write_pnet(&flowtable->data.net, net);
+ 	flowtable->data.type = type;
+ 	err = type->init(&flowtable->data);

@@ -71,6 +71,28 @@ for ARGON_PKG in luci-theme-argon luci-app-argon-config; do
 	echo "argon: $ARGON_PKG taken from clone -> package/$ARGON_PKG"
 done
 
+# MaoFan（huladabang/luci-theme-maofan）：主题 + 家庭网络仪表盘。上游把四个包放在
+# packages/ 目录里，没有大杂烩结构，整份拷进 package/maofan：
+#   luci-theme-maofan  主题本体（htdocs + ucode 模板）
+#   luci-app-maofan    仪表盘页面 + rpcd ACL
+#   maofan-data        ucode 写的 procd 采集守护（maofan-collector）
+#   maofan-stun        纯 C 的 RFC5780 NAT 探测（替代 ucode-mod-socket）
+# 钉 tag v1.2.0，与 main 当前四个包内容一致但不会漂移。
+MAOFAN_REPO="./luci-theme-maofan"
+rm -rf "$MAOFAN_REPO" "./package/maofan"
+git clone --depth=1 --single-branch --branch v1.2.0 \
+	https://github.com/huladabang/luci-theme-maofan.git "$MAOFAN_REPO" || exit 1
+mkdir -p ./package
+cp -a "$MAOFAN_REPO/packages" "./package/maofan"
+rm -rf "$MAOFAN_REPO"
+for MAOFAN_PKG in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+	if [ ! -f "./package/maofan/$MAOFAN_PKG/Makefile" ]; then
+		echo "ERROR: package/maofan/$MAOFAN_PKG/Makefile missing after clone"
+		exit 1
+	fi
+done
+echo "MaoFan theme + dashboard installed from huladabang/luci-theme-maofan v1.2.0"
+
 # UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
 # UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
 UPDATE_PACKAGE "kucat" "sirpdboy/luci-theme-kucat" "master"
