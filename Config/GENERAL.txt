@@ -33,10 +33,10 @@ CONFIG_PACKAGE_luci-theme-maofan=y
 CONFIG_PACKAGE_luci-app-maofan=y
 CONFIG_PACKAGE_maofan-data=y
 CONFIG_PACKAGE_maofan-stun=y
-#单设备/IP 实时速率要靠 nf_conntrack 的 per-flow 字节计数：
-#kernel 里必须编进 NF_CONNTRACK_ACCT，否则 /proc/sys/net/netfilter/nf_conntrack_acct
-#根本不存在，/proc/net/nf_conntrack 也不会带 bytes=，仪表盘里每个 IP 都是 0。
-CONFIG_KERNEL_NF_CONNTRACK_ACCT=y
+#单设备/IP 实时速率靠 nf_conntrack 的 per-flow 字节计数：6.18 里 acct 已经不是
+#Kconfig 开关（nf_conntrack_acct.o 恒编），只由 sysctl net.netfilter.nf_conntrack_acct
+#控制，ImmortalWrt 的 sysctl-nf-conntrack.conf 默认就写 1，kernel config 不用动。
+#真正缺的是 flowtable 快路径上的回填，见 patches/nf-flowtable-acct.patch。
 CONFIG_PACKAGE_luci-app-athena-led=n
 CONFIG_PACKAGE_luci-app-wolultra=y
 
