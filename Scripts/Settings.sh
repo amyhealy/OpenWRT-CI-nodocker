@@ -109,6 +109,23 @@ p = sys.argv[1]
 src = open(p, encoding='utf-8').read()
 
 pairs = [
+("""\t\tconst hostData = this.query(
+\t\t\tfunction(c, r) {
+\t\t\t\treturn (r[c.rx_bytes] > 0 || r[c.tx_bytes] > 0);
+\t\t\t},
+\t\t\t['mac'],
+""",
+ """\t\tconst hostData = this.query(
+\t\t\tfunction(c, r) {
+\t\t\t\t// 屏蔽没有归属到终端的记录（nlbwmon 的 MAC 全零）：这类行就是
+\t\t\t\t// 旧版前端里的「其他」，会把休眠设备、路由器自身和上游侧流量
+\t\t\t\t// 混成一条，点开也只有一坨分不清的数。表格、饼图和合计都吃这
+\t\t\t\t// 一份 hostData，所以是整行不出现，而不是只改个显示文案。
+\t\t\t\treturn ((r[c.rx_bytes] > 0 || r[c.tx_bytes] > 0) &&
+\t\t\t\t        String(r[c.mac]).toUpperCase() !== '00:00:00:00:00:00');
+\t\t\t},
+\t\t\t['mac'],
+"""),
 ("""\t\t\tconst mac = rec.mac.toUpperCase();
 \t\t\tconst key = (mac !== '00:00:00:00:00:00') ? mac : rec.ip;
 \t\t\tconst dns = hostInfo[mac] ? hostInfo[mac].name : null;
