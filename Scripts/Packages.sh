@@ -93,6 +93,28 @@ for MAOFAN_PKG in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
 done
 echo "MaoFan theme + dashboard installed from huladabang/luci-theme-maofan v1.2.0"
 
+# 上游仪表盘对硬件卸载一律弹保守提示："已开启硬件流卸载，部分加速流量可能绕过
+# 内核统计，导致实时速率或单设备流量偏低/偏高"。这条在本固件上已经不成立：
+# patches/nf-flowtable-acct.patch 给 nft 建的 flowtable 强制加了
+# NFT_FLOWTABLE_COUNTER，软件快路径逐包 nf_ct_acct_update()，PPE/NSS 硬件卸载
+# 由 flow_offload_work_stats() 按硬件计数器回填，conntrack 里的字节数是准的，
+# 差别只剩 ~1 秒的采样粒度。真正绕过 conntrack 的加速只有 SFE，所以提示只在
+# SFE 模式下保留，硬件卸载不再误报。
+python3 - <<'PYEOF'
+p = "package/maofan/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
+src = open(p, encoding="utf-8").read()
+old = "\t\tvar hasBypassAccel = offFeat.mode === 'hw' || offFeat.mode === 'sfe' || !!offFeat.hw_flows;"
+new = ("\t\t// 本固件已给 nft flowtable 强制 NFT_FLOWTABLE_COUNTER：硬件卸载的字节由\n"
+       "\t\t// PPE/NSS 计数器经 flow_offload_work_stats() 回填进 conntrack，统计不被绕过，\n"
+       "\t\t// 只剩约 1 秒的采样粒度；真正绕过 conntrack 的加速只有 SFE。\n"
+       "\t\tvar hasBypassAccel = offFeat.mode === 'sfe';")
+n = src.count(old)
+if n != 1:
+	raise SystemExit("ERROR: maofan offload-notice anchor found %d times, expected 1" % n)
+open(p, "w", encoding="utf-8", newline="").write(src.replace(old, new))
+print("maofan: hardware-offload accounting notice suppressed (SFE keeps it)")
+PYEOF
+
 # UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
 # UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
 UPDATE_PACKAGE "kucat" "sirpdboy/luci-theme-kucat" "master"
