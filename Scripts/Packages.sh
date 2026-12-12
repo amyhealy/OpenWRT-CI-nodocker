@@ -71,50 +71,6 @@ for ARGON_PKG in luci-theme-argon luci-app-argon-config; do
 	echo "argon: $ARGON_PKG taken from clone -> package/$ARGON_PKG"
 done
 
-# MaoFan（huladabang/luci-theme-maofan）：主题 + 家庭网络仪表盘。上游把四个包放在
-# packages/ 目录里，没有大杂烩结构，整份拷进 package/maofan：
-#   luci-theme-maofan  主题本体（htdocs + ucode 模板）
-#   luci-app-maofan    仪表盘页面 + rpcd ACL
-#   maofan-data        ucode 写的 procd 采集守护（maofan-collector）
-#   maofan-stun        纯 C 的 RFC5780 NAT 探测（替代 ucode-mod-socket）
-# 钉 tag v1.2.0，与 main 当前四个包内容一致但不会漂移。
-MAOFAN_REPO="./luci-theme-maofan"
-rm -rf "$MAOFAN_REPO" "./package/maofan"
-git clone --depth=1 --single-branch --branch v1.2.0 \
-	https://github.com/huladabang/luci-theme-maofan.git "$MAOFAN_REPO" || exit 1
-mkdir -p ./package
-cp -a "$MAOFAN_REPO/packages" "./package/maofan"
-rm -rf "$MAOFAN_REPO"
-for MAOFAN_PKG in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
-	if [ ! -f "./package/maofan/$MAOFAN_PKG/Makefile" ]; then
-		echo "ERROR: package/maofan/$MAOFAN_PKG/Makefile missing after clone"
-		exit 1
-	fi
-done
-echo "MaoFan theme + dashboard installed from huladabang/luci-theme-maofan v1.2.0"
-
-# 上游仪表盘对硬件卸载一律弹保守提示："已开启硬件流卸载，部分加速流量可能绕过
-# 内核统计，导致实时速率或单设备流量偏低/偏高"。这条在本固件上已经不成立：
-# patches/nf-flowtable-acct.patch 给 nft 建的 flowtable 强制加了
-# NFT_FLOWTABLE_COUNTER，软件快路径逐包 nf_ct_acct_update()，PPE/NSS 硬件卸载
-# 由 flow_offload_work_stats() 按硬件计数器回填，conntrack 里的字节数是准的，
-# 差别只剩 ~1 秒的采样粒度。真正绕过 conntrack 的加速只有 SFE，所以提示只在
-# SFE 模式下保留，硬件卸载不再误报。
-python3 - <<'PYEOF'
-p = "package/maofan/luci-app-maofan/htdocs/luci-static/resources/maofan/dashboard.js"
-src = open(p, encoding="utf-8").read()
-old = "\t\tvar hasBypassAccel = offFeat.mode === 'hw' || offFeat.mode === 'sfe' || !!offFeat.hw_flows;"
-new = ("\t\t// 本固件已给 nft flowtable 强制 NFT_FLOWTABLE_COUNTER：硬件卸载的字节由\n"
-       "\t\t// PPE/NSS 计数器经 flow_offload_work_stats() 回填进 conntrack，统计不被绕过，\n"
-       "\t\t// 只剩约 1 秒的采样粒度；真正绕过 conntrack 的加速只有 SFE。\n"
-       "\t\tvar hasBypassAccel = offFeat.mode === 'sfe';")
-n = src.count(old)
-if n != 1:
-	raise SystemExit("ERROR: maofan offload-notice anchor found %d times, expected 1" % n)
-open(p, "w", encoding="utf-8", newline="").write(src.replace(old, new))
-print("maofan: hardware-offload accounting notice suppressed (SFE keeps it)")
-PYEOF
-
 # UPDATE_PACKAGE "aurora" "eamonxg/luci-theme-aurora" "master"
 # UPDATE_PACKAGE "aurora-config" "eamonxg/luci-app-aurora-config" "master"
 UPDATE_PACKAGE "kucat" "sirpdboy/luci-theme-kucat" "master"

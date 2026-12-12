@@ -56,13 +56,13 @@ fi
 cp -a "$GITHUB_WORKSPACE/files/." ./
 # 从 Windows 提交时 git 不记录可执行位，这里强制补回，否则 hotplug / uci-defaults 不会执行
 chmod 755 ./etc/hotplug.d/net/50-vnstat-wifi \
-	./etc/uci-defaults/97-luci-theme-maofan \
+	./etc/uci-defaults/95-luci-theme-fallback \
 	./etc/uci-defaults/98-vnstat-tune 2>/dev/null || true
 
 # nft flowtable 走 conntrack 计数（单设备 / 单 IP 速率不再恒为 0）
 # ---------------------------------------------------------------------------
 # 现象：开了 flow offloading（fw4 的 flow_offloading / flow_offloading_hw，
-# 也就是 PPE / NSS 那条快速路径）之后，LuCI 主界面与 MaoFan 仪表盘里每个 IP
+# 也就是 PPE / NSS 那条快速路径）之后，LuCI 主界面与 nlbwmon 报表里每个 IP
 # 的实时速率恒为 0，/proc/net/nf_conntrack 的 bytes= 也不再增长。
 #
 # 成因在内核里：nf_flow_table_ip.c 和 nf_flow_table_offload.c 只有在
@@ -70,7 +70,7 @@ chmod 755 ./etc/hotplug.d/net/50-vnstat-wifi \
 # 才把字节数写回 nf_conntrack，而 nftables 用户态从来不设这一位（整个
 # nftables 源码里没有 NFT_FLOWTABLE_COUNTER 的引用，只有 act_ct 会设）。
 # 于是 flowtable 命中的包一个字节都不进 conntrack，靠 conntrack 采样算速率的
-# 上层（maofan-data / nlbwmon）就全是 0。
+# 上层（nlbwmon / vnstat / LuCI 实时速率）就全是 0。
 #
 # 补丁在 nft flowtable 创建处补上这一位：软件快路径逐包记、硬件卸载路径
 # 由 flow_offload_work_stats() 回填，加速照旧开着，统计能对上。
@@ -82,6 +82,71 @@ if [ -f "$NF_ACCT_PATCH" ] && [ -d "$NF_ACCT_DIR" ]; then
 	echo "kernel: queued 9999-nf-flowtable-counter.patch (conntrack counters on the flowtable fast path)"
 else
 	echo "!! kernel: nf-flowtable-acct patch or pending-6.18 dir missing; per-IP rates may stay 0"
+fi
+
+# nlbwmon：MAC 解析不出来时用 IP 顶上，别把终端塞进"其他"
+# ---------------------------------------------------------------------------
+# 现象：LuCI「带宽监控」的主机表里，时不时有行"IP"列显示成「其他」，点开也只有
+# 一堆混在一起的流量；同一个终端过一会儿又会显示成 MAC 地址，看起来像随机乱跳。
+#
+# 成因在 nlbwmon 的数据，不在 nlbwmon 的记账：nlbwmon 把每条 conntrack 归属到
+# 终端时走的是 MAC，ARP / 邻居表里查不到就写 00:00:00:00:00:00。设备休眠、
+# ARP 项过期、NUD 从 REACHABLE 掉到 STALE、路由器自身或上游侧地址，都会命中
+# 这个分支。而 LuCI 的主机表（display.js）虽然已经算出了 key = mac || ip，
+# 显示时却写成 (mac !== '00:00:00:00:00:00') ? mac : _('other')，直接把已知的
+# IP 丢掉换成「其他」，于是明明有 IP 的终端看起来"没有 IP"。
+#
+# 修法：有 MAC 用 MAC，没有就退回 rec.ip（nlbwmon 的 -g family,mac,ip,layer7
+# 一直带着 ip 列），只在 ip 也缺失时才显示「其他」；点击行的锚点同步改成 key，
+# 否则所有无 MAC 的记录都会被当成同一台设备聚合，明细表全是混在一起的数。
+# 主机名再补一层 rrdns 反查（hostNames 以 IP 为键），无 MAC 时也能显示名字。
+NLBW_JS=$(find ./feeds/luci -path '*luci-app-nlbwmon/htdocs/luci-static/resources/view/nlbw/display.js' 2>/dev/null | head -n 1)
+if [ -n "$NLBW_JS" ]; then
+	python3 - "$NLBW_JS" <<'PYEOF'
+import sys
+
+p = sys.argv[1]
+src = open(p, encoding='utf-8').read()
+
+pairs = [
+("""\t\t\tconst mac = rec.mac.toUpperCase();
+\t\t\tconst key = (mac !== '00:00:00:00:00:00') ? mac : rec.ip;
+\t\t\tconst dns = hostInfo[mac] ? hostInfo[mac].name : null;
+""",
+ """\t\t\tconst mac = rec.mac.toUpperCase();
+\t\t\tconst hasMac = (mac !== '00:00:00:00:00:00');
+\t\t\tconst key = hasMac ? mac : rec.ip;
+\t\t\tconst dns = (hostInfo[mac] ? hostInfo[mac].name : null) || hostNames[rec.ip] || null;
+"""),
+("""\t\t\t\t\t'href':         '#' + rec.mac,
+\t\t\t\t\t'data-col':     'ip',
+\t\t\t\t\t'data-tooltip': _('Source IP')
+\t\t\t\t}, (mac !== '00:00:00:00:00:00') ? mac : _('other')),
+""",
+ """\t\t\t\t\t'href':         '#' + key,
+\t\t\t\t\t'data-col':     'ip',
+\t\t\t\t\t'data-tooltip': _('Source IP')
+\t\t\t\t}, hasMac ? mac : (rec.ip || _('other'))),
+"""),
+("""\t\t\t\t\t'href':         '#' + rec.mac,
+\t\t\t\t\t'data-col':     'layer7',
+""",
+ """\t\t\t\t\t'href':         '#' + key,
+\t\t\t\t\t'data-col':     'layer7',
+"""),
+]
+
+for old, new in pairs:
+	n = src.count(old)
+	if n != 1:
+		raise SystemExit("ERROR: nlbwmon display.js anchor found %d times, expected 1" % n)
+	src = src.replace(old, new)
+
+open(p, 'w', encoding='utf-8', newline='').write(src)
+print("nlbwmon: unknown-MAC rows now show the IP instead of 'other' (%s)" % p)
+PYEOF
+else
+	echo "!! nlbwmon: display.js not found under feeds/luci; host rows may still show 'other'"
 fi
 
 # vnstat-wifi NSS 统计补丁：加速字节回填到无线 netdev 计数器

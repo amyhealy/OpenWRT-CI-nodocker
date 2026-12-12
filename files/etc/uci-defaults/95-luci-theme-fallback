@@ -1,0 +1,23 @@
+#!/bin/sh
+# MaoFan 已从固件移除。sysupgrade 保留配置升级时，/etc/config/luci 里的
+# mediaurlbase 还会指向上一个固件的 /luci-static/maofan，而新固件里没有这个
+# 目录，LuCI 打开就是无样式的裸 HTML。这里在主题目录不存在时回落：
+# 有 argon 就用 argon，否则删掉这一项让 LuCI 用内置默认主题。
+[ -f /etc/config/luci ] || exit 0
+
+CUR=$(uci -q get luci.main.mediaurlbase)
+case "$CUR" in
+	/luci-static/*) ;;
+	*) exit 0 ;;
+esac
+
+THEME=${CUR#/luci-static/}
+[ -d "/www/luci-static/$THEME" ] && exit 0
+
+if [ -d /www/luci-static/argon ]; then
+	uci -q set luci.main.mediaurlbase='/luci-static/argon'
+else
+	uci -q delete luci.main.mediaurlbase
+fi
+uci -q commit luci
+exit 0

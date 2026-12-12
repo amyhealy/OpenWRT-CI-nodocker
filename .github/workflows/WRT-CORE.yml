@@ -195,10 +195,11 @@ jobs:
 
           make defconfig -j$(nproc) && make clean -j$(nproc)
 
-          # MaoFan 四个包必须全部落进 final .config，任何一个被 defconfig 丢掉都说明
-          # 依赖没满足（或 package/maofan 没拷进来）。这里早失败，别等编两小时才发现。
-          grep -E '^CONFIG_PACKAGE_(luci-theme-maofan|luci-app-maofan|maofan-data|maofan-stun)=' .config || true
-          for P in luci-theme-maofan luci-app-maofan maofan-data maofan-stun; do
+          # nlbwmon 本体和它的 LuCI 前端必须都落进 final .config，任何一个被
+          # defconfig 丢掉都说明 feeds 没更新或依赖没满足。这里早失败，别等编
+          # 两小时才发现少了统计页。
+          grep -E '^CONFIG_PACKAGE_(luci-app-nlbwmon|nlbwmon)=' .config || true
+          for P in luci-app-nlbwmon nlbwmon; do
             if ! grep -qx "CONFIG_PACKAGE_$P=y" .config; then
               echo "::error::CONFIG_PACKAGE_$P was dropped by defconfig"
               exit 1
